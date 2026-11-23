@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>週報工作台 - 得意佳</title>
-  <link rel="stylesheet" href="/css/style.css?v=2">
+  <link rel="stylesheet" href="/css/style.css?v=3">
 </head>
 <body class="weekly-page">
   <header class="header">
@@ -17,7 +17,7 @@
   <main class="container">
     <section class="card">
       <h2>選擇週次</h2>
-      <p class="hint">系統會自動帶出來人分析（區域／媒體／職業／年齡）、成交比、回訪／有望客，以及依銷售總表產生的去化分析圖（單價／總價，底色即狀況）。案場可選「全部案場」一次看各工地本週來人／成交／去化；點案場名稱進入該案週報。去化／請佣／成交手填後儲存。</p>
+      <p class="hint">系統會自動帶出來人分析（區域／媒體／職業／年齡）、成交比、回訪／有望客，以及依銷售總表產生的去化分析圖（單價／總價，底色即狀況）。案場可選「全部案場」一次看各工地本週來人／成交／去化與趨勢圖；點案場名稱進入該案週報。去化／請佣／成交手填後儲存。</p>
       <div class="search-grid">
         <div class="form-group">
           <label for="weekSite">案場 <span class="required">*</span></label>
@@ -55,6 +55,19 @@
       <p>請選擇案場與週次後按「載入本週資料」</p>
     </div>
 
+    <section class="card hidden" id="weekTrendCard">
+      <div class="results-header">
+        <h2 id="weekTrendTitle">來人／成交趨勢</h2>
+        <div class="st-views" id="trendGrainBtns">
+          <button type="button" class="tab-btn active" data-trend-grain="week">週</button>
+          <button type="button" class="tab-btn" data-trend-grain="month">月</button>
+          <button type="button" class="tab-btn" data-trend-grain="year">年</button>
+        </div>
+      </div>
+      <p class="hint">X 軸可切週／月／年，Y 軸為來人組數與成交戶數。成交與週報同一口徑：銷售總表業主報售日；尚無總表才用客資勾選。全部案場會顯示全案合計，各案折線圖在總表下方。</p>
+      <div id="weekTrendMain" class="week-trend-main"></div>
+    </section>
+
     <div id="weekAllOverview" class="hidden">
       <section class="card">
         <div class="results-header">
@@ -87,6 +100,11 @@
             <tfoot></tfoot>
           </table>
         </div>
+      </section>
+      <section class="card hidden" id="weekTrendSitesCard">
+        <h2>各案來人／成交趨勢</h2>
+        <p class="hint">與上方全案圖同一時間軸與單位。點案場名稱可進入該案週報細看。</p>
+        <div id="weekTrendSites" class="week-trend-grid"></div>
       </section>
     </div>
 
@@ -377,6 +395,6 @@
 
   <div id="toast" class="toast hidden"></div>
   <script src="/js/nav.js"></script>
-  <script src="/js/weekly.js?v=2"></script>
+  <script src="/js/weekly.js?v=3"></script>
 </body>
 </html>

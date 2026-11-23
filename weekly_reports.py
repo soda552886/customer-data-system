@@ -1280,6 +1280,223 @@ def build_weekly_overview_row(conn: sqlite3.Connection, site: dict, start, end, 
     }
 
 
+TREND_GRAINS = ('week', 'month', 'year')
+
+
+def _trend_bucket_key(d, grain: str) -> str:
+    if grain == 'year':
+        return f'{d.year:04d}'
+    if grain == 'month':
+        return f'{d.year:04d}-{d.month:02d}'
+    return monday_of(d).isoformat()
+
+
+def _trend_bucket_label(key: str, grain: str, *, origin=None) -> str:
+    if grain == 'year':
+        try:
+            return f'{int(key) - 1911}年'
+        except (TypeError, ValueError):
+            return key
+    if grain == 'month':
+        parsed = parse_ymd(f'{key}-01')
+        if not parsed:
+            return key
+        return f'{roc_year(parsed)}/{parsed.month}'
+    parsed = parse_ymd(key)
+    if not parsed:
+        return key
+    if origin:
+        n = default_week_number(parsed, origin)
+        return f'{n}週'
+    return f'{roc_year(parsed)}/{parsed.month}/{parsed.day}'
+
+
+def _iter_trend_buckets(since, until, grain: str):
+    if grain == 'year':
+        for year in range(since.year, until.year + 1):
+            yield f'{year:04d}'
+        return
+    if grain == 'month':
+        year, month = since.year, since.month
+        while (year, month) <= (until.year, until.month):
+            yield f'{year:04d}-{month:02d}'
+            if month == 12:
+                year += 1
+                month = 1
+            else:
+                month += 1
+        return
+    day = monday_of(since)
+    last = monday_of(until)
+    while day <= last:
+        yield day.isoformat()
+        day += timedelta(days=7)
+
+
+def _site_has_sales_ledger(conn: sqlite3.Connection, site_id: str) -> bool:
+    try:
+        row = conn.execute(
+            "SELECT 1 FROM sales_deals WHERE site_id = ? AND record_type IN ('deal', 'signing') LIMIT 1",
+            (site_id,),
+        ).fetchone()
+    except sqlite3.OperationalError:
+        return False
+    return bool(row)
+
+
+def _trend_floor_since(until, grain: str, candidates):
+    dated = [d for d in candidates if d]
+    if dated:
+        since = min(dated)
+    elif grain == 'year':
+        since = until.replace(year=max(until.year - 2, 1912), month=1, day=1)
+    elif grain == 'month':
+        month_index = until.year * 12 + until.month - 12
+        year, month = divmod(month_index, 12)
+        since = until.replace(year=year, month=month + 1, day=1)
+    else:
+        since = until - timedelta(days=7 * 11)
+    if grain == 'week':
+        since = monday_of(since)
+    elif grain == 'month':
+        since = since.replace(day=1)
+    else:
+        since = since.replace(month=1, day=1)
+    if since > until:
+        since = monday_of(until) if grain == 'week' else until
+    # 避免極端舊資料把圖軸拉太長
+    max_days = 8 * 366
+    if (until - since).days > max_days:
+        since = until - timedelta(days=max_days)
+        if grain == 'week':
+            since = monday_of(since)
+        elif grain == 'month':
+            since = since.replace(day=1)
+        else:
+            since = since.replace(month=1, day=1)
+    return since
+
+
+def build_visit_deal_trend(conn: sqlite3.Connection, sites: list, *, grain: str, until) -> dict:
+    """各案／全案來人組數與成交戶數時間序列。grain=week|month|year。"""
+    grain = (grain or 'week').strip().lower()
+    if grain not in TREND_GRAINS:
+        raise ValueError('單位請選週、月或年')
+    if not until:
+        raise ValueError('請提供迄日')
+    site_list = [s for s in (sites or []) if s and s.get('id')]
+    site_ids = [s['id'] for s in site_list]
+    origins = {
+        s['id']: (s.get('week1Start') or s.get('week1_start') or None)
+        for s in site_list
+    }
+    date_candidates = []
+    for origin in origins.values():
+        parsed = parse_ymd(origin)
+        if parsed:
+            date_candidates.append(parsed)
+
+    visit_counts = {sid: defaultdict(int) for sid in site_ids}
+    deal_counts = {sid: defaultdict(int) for sid in site_ids}
+    ledger_sites = {sid for sid in site_ids if _site_has_sales_ledger(conn, sid)}
+
+    if site_ids:
+        placeholders = ','.join('?' * len(site_ids))
+        cust_rows = conn.execute(
+            f'''SELECT id, site_id, visit_type, is_deal, visit_date, return_visit_date, data
+                FROM customers WHERE site_id IN ({placeholders})''',
+            site_ids,
+        ).fetchall()
+    else:
+        cust_rows = []
+
+    for row in cust_rows:
+        data = json.loads(row['data'] or '{}')
+        d = _record_date(row, data)
+        if not d:
+            continue
+        date_candidates.append(d)
+        sid = row['site_id']
+        if sid not in visit_counts:
+            continue
+        visit_counts[sid][_trend_bucket_key(d, grain)] += 1
+        if sid in ledger_sites:
+            continue
+        if int(row['is_deal'] or 0) != 1:
+            continue
+        is_refund = (
+            _truthy(data.get('isRefund'))
+            or bool(str(data.get('cancelDate') or '').strip())
+            or str(data.get('customerStatus') or '').strip() == '退戶'
+        )
+        if is_refund:
+            continue
+        deal_counts[sid][_trend_bucket_key(d, grain)] += 1
+
+    for sid in ledger_sites:
+        raw = [
+            (srow, sale_d)
+            for srow, sale_d in iter_week_deal_rows(conn, sid, datetime(1990, 1, 1).date(), until)
+            if _sales_is_countable_unit(srow)
+        ]
+        for _srow, sale_d in raw:
+            date_candidates.append(sale_d)
+        by_bucket = defaultdict(list)
+        for srow, sale_d in raw:
+            by_bucket[_trend_bucket_key(sale_d, grain)].append((srow, sale_d))
+        for key, pairs in by_bucket.items():
+            deal_counts[sid][key] = len(_dedupe_week_sales_rows(pairs))
+
+    since = _trend_floor_since(until, grain, date_candidates)
+    keys = list(_iter_trend_buckets(since, until, grain))
+    shared_origin = origins.get(site_ids[0]) if len(site_ids) == 1 else None
+    points = [
+        {
+            'key': key,
+            'label': _trend_bucket_label(key, grain, origin=shared_origin),
+        }
+        for key in keys
+    ]
+
+    def series_for(sid):
+        visits = visit_counts.get(sid) or {}
+        deals = deal_counts.get(sid) or {}
+        return {
+            'visits': [int(visits.get(k, 0)) for k in keys],
+            'deals': [int(deals.get(k, 0)) for k in keys],
+        }
+
+    site_series = []
+    total_visits = [0] * len(keys)
+    total_deals = [0] * len(keys)
+    for site in site_list:
+        series = series_for(site['id'])
+        for i, val in enumerate(series['visits']):
+            total_visits[i] += val
+        for i, val in enumerate(series['deals']):
+            total_deals[i] += val
+        site_series.append({
+            'siteId': site['id'],
+            'siteName': site.get('name') or site['id'],
+            'visits': series['visits'],
+            'deals': series['deals'],
+        })
+
+    return {
+        'grain': grain,
+        'since': since.isoformat(),
+        'until': until.isoformat() if hasattr(until, 'isoformat') else str(until),
+        'points': points,
+        'total': {
+            'siteId': '__all__',
+            'siteName': '全案',
+            'visits': total_visits,
+            'deals': total_deals,
+        },
+        'sites': site_series,
+    }
+
+
 def commission_summary(manual: dict) -> dict:
     c = manual.get('commission') or {}
     claimable_amt = _num(c.get('claimableAmount'))

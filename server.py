@@ -23,7 +23,7 @@ from auth import (
 from audit import init_audit_table, log_operation, row_to_log_dict
 from config.sites import SITES as DEFAULT_SITES
 from weekly_reports import (
-    build_auto_stats, build_weekly_excel, build_weekly_overview_row, commission_summary,
+    build_auto_stats, build_visit_deal_trend, build_weekly_excel, build_weekly_overview_row, commission_summary,
     default_week_number,
     empty_manual_payload, enrich_dims_with_phones, init_weekly_tables, inventory_summary,
     list_weekly_reports, load_weekly_report, merge_manual, monday_of,
@@ -1763,6 +1763,50 @@ def weekly_summary_all():
             'monthDeals': _sum('monthDeals'),
         },
     })
+
+
+@app.route('/api/weekly/trend')
+def weekly_trend():
+    conn, user, err = auth_guard('manage_weekly_reports')
+    if err:
+        return err
+
+    week_start = (request.args.get('weekStart') or '').strip()
+    grain = (request.args.get('grain') or 'week').strip().lower()
+    site_id = (request.args.get('siteId') or '').strip()
+    if not week_start:
+        conn.close()
+        return jsonify({'error': '請提供週起始日（週一）'}), 400
+
+    try:
+        _start, end = week_bounds(week_start)
+    except ValueError as e:
+        conn.close()
+        return jsonify({'error': str(e)}), 400
+
+    if site_id:
+        denied = ensure_site_access(user, site_id)
+        if denied:
+            conn.close()
+            return denied
+        site = get_site_by_id(site_id)
+        if not site:
+            conn.close()
+            return jsonify({'error': '找不到此案場'}), 404
+        sites = [site]
+    else:
+        sites = [s for s in load_sites() if user_can_access_site(user, s['id'])]
+
+    try:
+        payload = build_visit_deal_trend(conn, sites, grain=grain, until=end)
+    except ValueError as e:
+        conn.close()
+        return jsonify({'error': str(e)}), 400
+    conn.close()
+    payload['weekStart'] = _start.isoformat()
+    payload['weekEnd'] = end.isoformat()
+    payload['siteId'] = site_id or '__all__'
+    return jsonify(payload)
 
 
 @app.route('/api/weekly/reports', methods=['PUT'])

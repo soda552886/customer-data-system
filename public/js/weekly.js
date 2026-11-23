@@ -6,6 +6,7 @@ let draftSaveTimer = null;
 let pendingWeekCarry = null;
 
 const ALL_SITES_ID = '__all__';
+const TREND_GRAIN_KEY = 'weekly_trend_grain';
 const WEEKLY_CTX_KEY = 'weekly_report_ctx';
 const WEEKLY_DRAFT_KEY = 'weekly_report_draft';
 const REVIEW_CARRY_KEYS = ['reviewNotes', 'competitorNotes', 'memo'];
@@ -2149,6 +2150,208 @@ function fmtWeekAllNum(n) {
   return Number.isInteger(v) ? String(v) : String(Math.round(v * 100) / 100);
 }
 
+function readStoredTrendGrain() {
+  try {
+    const g = localStorage.getItem(TREND_GRAIN_KEY);
+    if (g === 'week' || g === 'month' || g === 'year') return g;
+  } catch {
+    /* ignore */
+  }
+  return 'week';
+}
+
+let trendGrain = readStoredTrendGrain();
+
+function syncTrendGrainButtons() {
+  document.querySelectorAll('#trendGrainBtns [data-trend-grain]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.trendGrain === trendGrain);
+  });
+}
+
+function hideTrendCard() {
+  document.getElementById('weekTrendCard')?.classList.add('hidden');
+}
+
+function trendNiceMax(values) {
+  const nums = (values || []).map(Number).filter((n) => Number.isFinite(n));
+  const m = nums.length ? Math.max(0, ...nums) : 0;
+  if (m <= 0) return 5;
+  const pad = m * 1.15;
+  const mag = 10 ** Math.floor(Math.log10(pad));
+  const norm = pad / mag;
+  const nice = norm <= 1 ? 1 : norm <= 2 ? 2 : norm <= 5 ? 5 : 10;
+  return nice * mag;
+}
+
+function trendLinePath(points) {
+  return points.map((p, i) => `${i ? 'L' : 'M'}${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
+}
+
+function renderVisitDealChart(el, opts) {
+  if (!el) return;
+  const labels = opts.labels || [];
+  const visits = (opts.visits || []).map(Number);
+  const deals = (opts.deals || []).map(Number);
+  const compact = !!opts.compact;
+  const title = opts.title || '';
+  if (!labels.length) {
+    el.innerHTML = `<p class="week-trend-empty">此區間尚無資料</p>`;
+    return;
+  }
+  const n = labels.length;
+  const step = compact ? 32 : 44;
+  const plotW = Math.max(compact ? 240 : 360, n * step);
+  const plotH = compact ? 132 : 210;
+  const pad = { l: 36, r: 12, t: 10, b: 38 };
+  const w = plotW + pad.l + pad.r;
+  const h = plotH + pad.t + pad.b;
+  const yMax = trendNiceMax(visits.concat(deals));
+  const xAt = (i) => pad.l + (n === 1 ? plotW / 2 : (i * plotW) / (n - 1));
+  const yAt = (v) => pad.t + plotH - (Math.max(0, v) / yMax) * plotH;
+  const visitPts = visits.map((v, i) => ({ x: xAt(i), y: yAt(v || 0) }));
+  const dealPts = deals.map((v, i) => ({ x: xAt(i), y: yAt(v || 0) }));
+  const tickCount = 5;
+  const grids = [];
+  for (let i = 0; i <= tickCount; i += 1) {
+    const val = yMax * (1 - i / tickCount);
+    const y = pad.t + (plotH * i) / tickCount;
+    grids.push(`<line x1="${pad.l}" y1="${y}" x2="${pad.l + plotW}" y2="${y}" stroke="#e2e8f0" stroke-width="1"/>
+      <text x="${pad.l - 6}" y="${y + 3}" text-anchor="end" font-size="10" fill="#64748b">${Math.round(val)}</text>`);
+  }
+  const labelEvery = n <= 12 ? 1 : n <= 26 ? 2 : Math.ceil(n / 14);
+  const xLabels = labels.map((lb, i) => {
+    if (i % labelEvery !== 0 && i !== n - 1) return '';
+    return `<text x="${xAt(i)}" y="${h - 8}" text-anchor="middle" font-size="10" fill="#64748b">${escapeHtml(lb)}</text>`;
+  }).join('');
+  const uid = `tg${Math.random().toString(36).slice(2, 8)}`;
+  el.innerHTML = `
+    ${title ? `<h3>${escapeHtml(title)}</h3>` : ''}
+    <div class="week-trend-legend">
+      <span><i style="background:#1a4d7c"></i>來人（組）</span>
+      <span><i style="background:#c0392b"></i>成交（戶）</span>
+    </div>
+    <div class="week-trend-scroll">
+      <svg viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" role="img" aria-label="${escapeHtml(title || '來人成交折線圖')}">
+        <rect x="${pad.l}" y="${pad.t}" width="${plotW}" height="${plotH}" fill="#fff"></rect>
+        ${grids.join('')}
+        <path d="${trendLinePath(visitPts)}" fill="none" stroke="#1a4d7c" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/>
+        <path d="${trendLinePath(dealPts)}" fill="none" stroke="#c0392b" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/>
+        ${visitPts.map((p, i) => `<circle class="${uid}-pt" data-i="${i}" cx="${p.x}" cy="${p.y}" r="3.2" fill="#1a4d7c"></circle>`).join('')}
+        ${dealPts.map((p, i) => `<circle cx="${p.x}" cy="${p.y}" r="3.2" fill="#c0392b"></circle>`).join('')}
+        ${xLabels}
+        <rect class="${uid}-hit" x="${pad.l}" y="${pad.t}" width="${plotW}" height="${plotH}" fill="transparent"></rect>
+      </svg>
+    </div>
+    <div class="week-trend-tip" hidden></div>
+  `;
+  const svg = el.querySelector('svg');
+  const tip = el.querySelector('.week-trend-tip');
+  const hit = el.querySelector(`.${uid}-hit`);
+  if (!svg || !tip || !hit) return;
+  const showTip = (i, clientX, clientY) => {
+    if (i < 0 || i >= n) return;
+    const box = el.getBoundingClientRect();
+    tip.hidden = false;
+    tip.style.display = 'block';
+    tip.innerHTML = `<b>${escapeHtml(labels[i])}</b><br>來人 ${fmtWeekAllNum(visits[i] || 0)} 組<br>成交 ${fmtWeekAllNum(deals[i] || 0)} 戶`;
+    const tx = Math.min(box.width - 140, Math.max(8, clientX - box.left + 12));
+    const ty = Math.max(8, clientY - box.top - 64);
+    tip.style.left = `${tx}px`;
+    tip.style.top = `${ty}px`;
+  };
+  hit.addEventListener('mousemove', (e) => {
+    const rect = svg.getBoundingClientRect();
+    const scale = w / rect.width;
+    const x = (e.clientX - rect.left) * scale;
+    let best = 0;
+    let bestDist = Infinity;
+    visitPts.forEach((p, i) => {
+      const d = Math.abs(p.x - x);
+      if (d < bestDist) {
+        best = i;
+        bestDist = d;
+      }
+    });
+    showTip(best, e.clientX, e.clientY);
+  });
+  hit.addEventListener('mouseleave', () => {
+    tip.hidden = true;
+    tip.style.display = 'none';
+  });
+}
+
+function renderTrendCard(payload, { allSites = false } = {}) {
+  const card = document.getElementById('weekTrendCard');
+  const main = document.getElementById('weekTrendMain');
+  const sitesEl = document.getElementById('weekTrendSites');
+  const titleEl = document.getElementById('weekTrendTitle');
+  if (!card || !main || !sitesEl) return;
+  syncTrendGrainButtons();
+  const points = payload?.points || [];
+  const labels = points.map((p) => p.label || p.key);
+  const grainLabel = payload?.grain === 'month' ? '月' : payload?.grain === 'year' ? '年' : '週';
+  if (allSites) {
+    if (titleEl) titleEl.textContent = `全案來人／成交趨勢（依${grainLabel}）`;
+    main.innerHTML = '<div class="week-trend-chart" data-trend-main></div>';
+    renderVisitDealChart(main.querySelector('[data-trend-main]'), {
+      title: '全案合計',
+      labels,
+      visits: payload?.total?.visits || [],
+      deals: payload?.total?.deals || [],
+    });
+    const siteRows = payload?.sites || [];
+    sitesEl.innerHTML = siteRows.map(() => `<div class="week-trend-chart"></div>`).join('');
+    sitesEl.querySelectorAll('.week-trend-chart').forEach((node, idx) => {
+      const s = siteRows[idx];
+      if (!s) return;
+      renderVisitDealChart(node, {
+        title: s.siteName,
+        labels,
+        visits: s.visits || [],
+        deals: s.deals || [],
+        compact: true,
+      });
+    });
+    document.getElementById('weekTrendSitesCard')?.classList.remove('hidden');
+  } else {
+    const site = (payload?.sites || [])[0];
+    if (titleEl) titleEl.textContent = `${site?.siteName || '本案'}來人／成交趨勢（依${grainLabel}）`;
+    main.innerHTML = '<div class="week-trend-chart" data-trend-main></div>';
+    renderVisitDealChart(main.querySelector('[data-trend-main]'), {
+      title: site?.siteName || '本案',
+      labels,
+      visits: site?.visits || payload?.total?.visits || [],
+      deals: site?.deals || payload?.total?.deals || [],
+    });
+    sitesEl.innerHTML = '';
+    document.getElementById('weekTrendSitesCard')?.classList.add('hidden');
+  }
+  card.classList.remove('hidden');
+}
+
+async function loadTrend(siteId) {
+  const weekStart = document.getElementById('weekStart')?.value;
+  if (!weekStart) return;
+  const params = new URLSearchParams({
+    weekStart,
+    grain: trendGrain,
+    _: String(Date.now()),
+  });
+  const all = !siteId || siteId === ALL_SITES_ID;
+  if (!all) params.set('siteId', siteId);
+  try {
+    const res = await fetch(`/api/weekly/trend?${params}`, { cache: 'no-store' });
+    const json = await res.json();
+    if (!res.ok) {
+      hideTrendCard();
+      return;
+    }
+    renderTrendCard(json, { allSites: all });
+  } catch {
+    hideTrendCard();
+  }
+}
+
 function renderWeekAll(payload) {
   current = null;
   document.getElementById('weekEmpty').classList.add('hidden');
@@ -2249,6 +2452,7 @@ async function loadWeekAll() {
   }
   updateRangeLabel();
   saveWeeklyContext();
+  hideTrendCard();
   try {
     const params = new URLSearchParams({
       weekStart: document.getElementById('weekStart').value,
@@ -2261,6 +2465,7 @@ async function loadWeekAll() {
       return;
     }
     renderWeekAll(json);
+    await loadTrend(ALL_SITES_ID);
     showToast(`已載入 ${json.totals?.siteCount ?? 0} 個案場`);
   } catch {
     showToast('載入失敗', 'error');
@@ -2280,6 +2485,7 @@ async function loadWeek() {
   }
   updateRangeLabel();
   await loadFieldOptions(siteId);
+  hideTrendCard();
   try {
     const params = new URLSearchParams({
       siteId,
@@ -2299,6 +2505,7 @@ async function loadWeek() {
     const { payload, restored } = mergeWeeklyDraft(json);
     payload.manual = applyWeekCarry(payload.manual || {});
     renderAll(payload);
+    await loadTrend(siteId);
     if (restored) {
       showToast('已還原離開頁面前未儲存的編輯');
     } else {
@@ -2449,6 +2656,7 @@ async function init() {
     return;
   }
 
+  syncTrendGrainButtons();
   await loadSites();
   await loadMeta();
   const shouldAutoLoad = restoreWeeklyContext();
@@ -2472,6 +2680,7 @@ async function init() {
     syncOpenSalesLink();
     document.getElementById('weekWorkspace')?.classList.add('hidden');
     document.getElementById('weekAllOverview')?.classList.add('hidden');
+    hideTrendCard();
     document.getElementById('weekEmpty')?.classList.remove('hidden');
     current = null;
     stPlanIndex = 0;
@@ -2482,6 +2691,19 @@ async function init() {
     openSiteFromAll(btn.dataset.openSite);
   });
   document.getElementById('weekNumber').addEventListener('input', saveWeeklyContext);
+  document.getElementById('trendGrainBtns')?.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-trend-grain]');
+    if (!btn) return;
+    const grain = btn.dataset.trendGrain;
+    if (!['week', 'month', 'year'].includes(grain) || grain === trendGrain) return;
+    trendGrain = grain;
+    try { localStorage.setItem(TREND_GRAIN_KEY, grain); } catch { /* ignore */ }
+    syncTrendGrainButtons();
+    const siteId = document.getElementById('weekSite')?.value;
+    if (siteId && document.getElementById('weekEmpty')?.classList.contains('hidden')) {
+      loadTrend(siteId);
+    }
+  });
   document.getElementById('loadWeekBtn').addEventListener('click', loadWeek);
   document.getElementById('prevWeekBtn').addEventListener('click', () => shiftWeek(-1));
   document.getElementById('nextWeekBtn').addEventListener('click', () => shiftWeek(1));
