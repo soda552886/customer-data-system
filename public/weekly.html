@@ -51,6 +51,24 @@
       </div>
     </section>
 
+    <section class="card hidden" id="xinrunPackCard">
+      <h2>新潤週報投影片</h2>
+      <p class="hint">上傳同一週的客況與 LINE 文字回條。投影片含來人區域、來人媒體（每日欄，本週合計以紅底標出）、名單來源、成交用途圓餅、年齡與職業圓餅、房型簽約、近三月戶數與金額、新潤與得意佳成交戶數。住宅和事務所要分開的用途圓餅，客況裡沒有累計拆分。房型銷售總表、已售未售、成交比這次不產生。</p>
+      <div class="search-grid">
+        <div class="form-group">
+          <label for="xinrunCustFile">客況（xlsx）</label>
+          <input type="file" id="xinrunCustFile" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet">
+        </div>
+        <div class="form-group">
+          <label for="xinrunLineFile">LINE 文字回條（xlsx）</label>
+          <input type="file" id="xinrunLineFile" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet">
+        </div>
+      </div>
+      <div class="form-actions">
+        <button type="button" id="xinrunPptxBtn" class="btn btn-primary">產生投影片</button>
+      </div>
+    </section>
+
     <div id="weekEmpty" class="empty-state">
       <p>請選擇案場與週次後按「載入本週資料」</p>
     </div>
@@ -395,6 +413,6 @@
 
   <div id="toast" class="toast hidden"></div>
   <script src="/js/nav.js"></script>
-  <script src="/js/weekly.js?v=3"></script>
+  <script src="/js/weekly.js?v=4"></script>
 </body>
 </html>

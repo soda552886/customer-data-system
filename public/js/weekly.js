@@ -102,6 +102,59 @@ function syncAllSitesChrome() {
       ? '請選擇週次後按「載入全部案場」'
       : '請選擇案場與週次後按「載入本週資料」';
   }
+  syncXinrunPack();
+}
+
+function isXinrunSite() {
+  const id = document.getElementById('weekSite')?.value || '';
+  if (id === 'xinrun') return true;
+  const site = sites.find((s) => s.id === id);
+  return /世界都心/.test(site?.name || '');
+}
+
+function syncXinrunPack() {
+  document.getElementById('xinrunPackCard')?.classList.toggle('hidden', !isXinrunSite());
+}
+
+async function downloadXinrunPptx() {
+  const cust = document.getElementById('xinrunCustFile')?.files?.[0];
+  const line = document.getElementById('xinrunLineFile')?.files?.[0];
+  if (!cust || !line) {
+    showToast('請上傳客況與 LINE 文字回條', 'error');
+    return;
+  }
+  const body = new FormData();
+  body.append('customer', cust);
+  body.append('line', line);
+  const siteId = document.getElementById('weekSite')?.value || '';
+  if (siteId && siteId !== ALL_SITES_ID) body.append('siteId', siteId);
+  const weekNo = document.getElementById('weekNumber')?.value || '';
+  const range = document.getElementById('weekRangeLabel')?.textContent || '';
+  const label = [weekNo ? `第${weekNo}週` : '', range && range !== '—' ? range : ''].filter(Boolean).join('　');
+  if (label) body.append('weekLabel', label);
+  const btn = document.getElementById('xinrunPptxBtn');
+  if (btn) btn.disabled = true;
+  try {
+    const res = await fetch('/api/weekly/xinrun-pptx', { method: 'POST', body });
+    if (!res.ok) {
+      const json = await res.json().catch(() => ({}));
+      showToast(json.error || '產生失敗', 'error');
+      return;
+    }
+    const blob = await res.blob();
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = '新潤世界都心週報投影片.pptx';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    showToast('投影片已下載');
+  } catch {
+    showToast('產生失敗', 'error');
+  } finally {
+    if (btn) btn.disabled = false;
+  }
 }
 
 function syncOpenSalesLink() {
@@ -2704,6 +2757,7 @@ async function init() {
       loadTrend(siteId);
     }
   });
+  document.getElementById('xinrunPptxBtn')?.addEventListener('click', downloadXinrunPptx);
   document.getElementById('loadWeekBtn').addEventListener('click', loadWeek);
   document.getElementById('prevWeekBtn').addEventListener('click', () => shiftWeek(-1));
   document.getElementById('nextWeekBtn').addEventListener('click', () => shiftWeek(1));

@@ -22,6 +22,7 @@ from auth import (
 )
 from audit import init_audit_table, log_operation, row_to_log_dict
 from config.sites import SITES as DEFAULT_SITES
+from xinrun_pack import XinrunPackError, build_xinrun_pptx
 from weekly_reports import (
     build_auto_stats, build_visit_deal_trend, build_weekly_excel, build_weekly_overview_row, commission_summary,
     default_week_number,
@@ -1807,6 +1808,46 @@ def weekly_trend():
     payload['weekEnd'] = end.isoformat()
     payload['siteId'] = site_id or '__all__'
     return jsonify(payload)
+
+
+@app.route('/api/weekly/xinrun-pptx', methods=['POST'])
+def api_xinrun_pptx():
+    conn, user, err = auth_guard('manage_weekly_reports')
+    if err:
+        return err
+    site_id = (request.form.get('siteId') or '').strip()
+    if site_id:
+        denied = ensure_site_access(user, site_id)
+        if denied:
+            conn.close()
+            return denied
+    conn.close()
+    cust = request.files.get('customer')
+    line = request.files.get('line')
+    if not cust or not line or not cust.filename or not line.filename:
+        return jsonify({'error': '請上傳客況與 LINE 文字回條'}), 400
+    cust_raw = cust.read()
+    line_raw = line.read()
+    if len(cust_raw) > 20 * 1024 * 1024 or len(line_raw) > 20 * 1024 * 1024:
+        return jsonify({'error': '單一檔案請小於 20MB'}), 400
+    week_label = (request.form.get('weekLabel') or '').strip()
+    try:
+        data = build_xinrun_pptx(cust_raw, line_raw, week_label=week_label)
+    except XinrunPackError as exc:
+        return jsonify({'error': str(exc)}), 400
+    except Exception as exc:
+        app.logger.exception('xinrun pptx failed')
+        return jsonify({'error': f'產生失敗：{exc}'}), 400
+    filename = quote('新潤世界都心週報投影片.pptx')
+    return Response(
+        data,
+        mimetype='application/vnd.openxmlformats-officedocument.presentationml.presentation',
+        headers={
+            'Content-Disposition': (
+                f"attachment; filename=\"xinrun-weekly.pptx\"; filename*=UTF-8''{filename}"
+            ),
+        },
+    )
 
 
 @app.route('/api/weekly/reports', methods=['PUT'])
