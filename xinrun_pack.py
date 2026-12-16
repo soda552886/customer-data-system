@@ -500,10 +500,22 @@ def _supply_map(unit_rows) -> dict:
     return supply
 
 
+def _ledger_stop(ws) -> int:
+    """主清單到「合計」為止。後面的未報戶是另一區，同一戶可能再抄一次。"""
+    last = (ws.max_row or 1) + 1
+    for r in range(2, last):
+        if _text(ws.cell(r, 1).value) in ('合計', '未報戶'):
+            return r
+        if _text(ws.cell(r, 5).value) == '未報戶':
+            return r
+    return last
+
+
 def _count_channels(ws, date_col: int) -> tuple[dict, dict]:
     products = {}
     buildings = {}
-    for r in range(2, (ws.max_row or 1) + 1):
+    stop = _ledger_stop(ws)
+    for r in range(2, stop):
         unit = ws.cell(r, 6).value
         if not unit or not _is_date(ws.cell(r, date_col).value):
             continue
